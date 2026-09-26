@@ -1,0 +1,6 @@
+psl/
+PakistanSignLanguageDatasetV2/
+vc_redist.x64.exe
+PSL_Project/processed_data/*.npy
+__pycache__/
+.DS_Store
