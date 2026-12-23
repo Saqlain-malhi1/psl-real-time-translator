@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PSL Real-Time Sign Recognition | University of Narowal</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="top-header">
+      <div class="brand-group">
+        <div class="logo-wrap">
+          <img
+            src="./public/uon-logo.png"
+            alt="University of Narowal Logo"
+            class="uon-logo"
+            onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';"
+          />
+          <div class="uon-logo-fallback" aria-hidden="true">UON</div>
+        </div>
+        <div class="brand-text">
+          <div class="university-name">University of Narowal</div>
+          <div class="department-name">Department of Computer Science</div>
+        </div>
+      </div>
+
+      <div class="project-meta">
+        <div class="course-tag">Semester Project for Deep Learning</div>
+        <div class="credits-row">
+          <span><strong>Student:</strong> Muhammad Saqlain Raza</span>
+          <span class="divider">|</span>
+          <span><strong>Instructor:</strong> Amara Ghani</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="camera-panel">
+        <div class="panel-header">
+          <div>
+            <h1 class="app-title">Pakistan Sign Language Recognition</h1>
+            <p class="app-subtitle">Real-time in-browser hand landmark tracking and LSTM sequence classification</p>
+          </div>
+          <div class="status-pill" id="statusPill">
+            <span class="status-dot" id="statusDot"></span>
+            <span id="statusText">Loading model...</span>
+          </div>
+        </div>
+
+        <div class="viewport-frame">
+          <video id="webcam" autoplay playsinline muted></video>
+          <canvas id="overlay"></canvas>
+
+          <div class="viewport-placeholder" id="placeholder">
+            <div class="placeholder-inner">
+              <div class="placeholder-title">Camera Inactive</div>
+              <div class="placeholder-desc">Start the camera and perform a sign within the frame. Predictions appear once confidence and stability thresholds are met.</div>
+            </div>
+          </div>
+
+          <div class="hud-top-right" id="hudMetrics">
+            <span class="hud-chip" id="fpsChip">0 FPS</span>
+            <span class="hud-chip" id="bufferChip">Buffer: 0 / 60</span>
+          </div>
+        </div>
+
+        <div class="controls-bar">
+          <div class="controls-left">
+            <button id="toggleCameraBtn" class="btn btn-primary" disabled>Start Camera</button>
+            <select id="cameraSelect" class="select-input" aria-label="Select Camera">
+              <option value="">Default Camera</option>
+            </select>
+          </div>
+          <label class="toggle-control">
+            <input type="checkbox" id="landmarksToggle" checked />
+            <span>Show Hand Landmarks</span>
+          </label>
+        </div>
+      </section>
+
+      <aside class="prediction-panel">
+        <div class="card prediction-card">
+          <div class="card-label">Predicted Sign</div>
+          <div class="prediction-value" id="predictedWord">Waiting for sign</div>
+
+          <div class="metric-block">
+            <div class="metric-row">
+              <span>Confidence</span>
+              <span class="mono" id="confidenceValue">0.0%</span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" id="confidenceBar"></div>
+            </div>
+          </div>
+
+          <div class="metric-block">
+            <div class="metric-row">
+              <span>Frame Stability</span>
+              <span class="mono" id="stabilityValue">0 / 5</span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill stability-fill" id="stabilityBar"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card settings-card">
+          <div class="card-label">Detection Sensitivity</div>
+
+          <div class="slider-group">
+            <div class="metric-row">
+              <label for="thresholdSlider">Confidence Threshold</label>
+              <span class="mono" id="thresholdLabel">85%</span>
+            </div>
+            <input type="range" id="thresholdSlider" min="50" max="98" value="85" step="1" />
+          </div>
+
+          <div class="slider-group">
+            <div class="metric-row">
+              <label for="stabilitySlider">Required Consistent Frames</label>
+              <span class="mono" id="stabilityLabel">5 frames</span>
+            </div>
+            <input type="range" id="stabilitySlider" min="2" max="15" value="5" step="1" />
+          </div>
+        </div>
+
+        <div class="card transcript-card">
+          <div class="card-header-row">
+            <div class="card-label">Recognized Sequence</div>
+            <div class="transcript-actions">
+              <button id="copyBtn" class="btn btn-ghost">Copy</button>
+              <button id="clearBtn" class="btn btn-ghost">Clear</button>
+            </div>
+          </div>
+          <div class="transcript-box" id="transcriptBox">
+            <span class="transcript-empty">Confirmed signs will appear here.</span>
+          </div>
+        </div>
+
+        <div class="model-footer" id="modelFooter">
+          <span>Model: 2-Layer LSTM (ONNX)</span>
+          <span>75 PSL Classes</span>
+          <span>In-Browser Inference</span>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
