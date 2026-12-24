@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PSL Real-Time Sign Recognition (PyTorch) | University of Narowal</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="top-header">
+      <div class="brand-group">
+        <div class="logo-wrap">
+          <img
+            src="/public/uon-logo.png"
+            alt="University of Narowal Logo"
+            class="uon-logo"
+            onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';"
+          />
+          <div class="uon-logo-fallback" aria-hidden="true">UON</div>
+        </div>
+        <div class="brand-text">
+          <div class="university-name">University of Narowal</div>
+          <div class="department-name">Department of Computer Science</div>
+        </div>
+      </div>
+
+      <div class="project-meta">
+        <div class="course-tag">Semester Project for Deep Learning</div>
+        <div class="credits-row">
+          <span><strong>Student:</strong> Muhammad Saqlain Raza</span>
+          <span class="divider">|</span>
+          <span><strong>Instructor:</strong> Amara Ghani</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="camera-panel">
+        <div class="panel-header">
+          <div>
+            <h1 class="app-title">Pakistan Sign Language Recognition</h1>
+            <p class="app-subtitle">Native PyTorch LSTM inference with MediaPipe Holistic upper-body and hand tracking</p>
+          </div>
+          <div class="status-pill">
+            <span class="status-dot ready" id="statusDot"></span>
+            <span id="statusText">PyTorch Model Ready</span>
+          </div>
+        </div>
+
+        <div class="viewport-frame">
+          <img id="videoStream" alt="Live Camera Stream" style="display:none; width:100%; height:100%; object-fit:cover;" />
+          <div class="viewport-placeholder" id="placeholder">
+            <div class="placeholder-inner">
+              <div class="placeholder-title">Camera Inactive</div>
+              <div class="placeholder-desc">Click Start Camera to run real-time PSL recognition using your native PyTorch model.</div>
+            </div>
+          </div>
+
+          <div class="hud-top-right">
+            <span class="hud-chip" id="fpsChip">0 FPS</span>
+            <span class="hud-chip" id="bufferChip">Buffer: 0 / 60</span>
+          </div>
+        </div>
+
+        <div class="controls-bar">
+          <div class="controls-left">
+            <button id="toggleCameraBtn" class="btn btn-primary">Start Camera</button>
+            <label for="videoUploadInput" class="btn btn-ghost" style="padding: 9px 14px; font-size: 13px; cursor: pointer;">Upload Video</label>
+            <input type="file" id="videoUploadInput" accept="video/*" style="display:none;" />
+            <select id="cameraSelect" class="select-input" aria-label="Select Camera">
+              <option value="0">Camera 0 (Default)</option>
+              <option value="1">Camera 1</option>
+              <option value="2">Camera 2</option>
+            </select>
+          </div>
+          <label class="toggle-control">
+            <input type="checkbox" id="landmarksToggle" checked />
+            <span>Show Holistic Landmarks</span>
+          </label>
+        </div>
+      </section>
+
+      <aside class="prediction-panel">
+        <div class="card prediction-card">
+          <div class="card-label">Predicted Sign</div>
+          <div class="prediction-value" id="predictedWord">Waiting for sign</div>
+
+          <div class="metric-block">
+            <div class="metric-row">
+              <span>Confidence</span>
+              <span class="mono" id="confidenceValue">0.0%</span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" id="confidenceBar"></div>
+            </div>
+          </div>
+
+          <div class="metric-block">
+            <div class="metric-row">
+              <span>Frame Stability</span>
+              <span class="mono" id="stabilityValue">0 / 5</span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill stability-fill" id="stabilityBar"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card settings-card">
+          <div class="card-label">Detection Sensitivity</div>
+
+          <div class="slider-group">
+            <div class="metric-row">
+              <label for="thresholdSlider">Confidence Threshold</label>
+              <span class="mono" id="thresholdLabel">70%</span>
+            </div>
+            <input type="range" id="thresholdSlider" min="50" max="98" value="70" step="1" />
+          </div>
+
+          <div class="slider-group">
+            <div class="metric-row">
+              <label for="stabilitySlider">Required Consistent Frames</label>
+              <span class="mono" id="stabilityLabel">5 frames</span>
+            </div>
+            <input type="range" id="stabilitySlider" min="1" max="15" value="5" step="1" />
+          </div>
+        </div>
+
+        <div class="card transcript-card">
+          <div class="card-header-row">
+            <div class="card-label">Recognized Sequence</div>
+            <div class="transcript-actions">
+              <button id="copyBtn" class="btn btn-ghost">Copy</button>
+              <button id="clearBtn" class="btn btn-ghost">Clear</button>
+            </div>
+          </div>
+          <div class="transcript-box" id="transcriptBox">
+            <span class="transcript-empty">Confirmed signs will appear here.</span>
+          </div>
+        </div>
+
+        <div class="model-footer">
+          <span>Model: PyTorch LSTM (.pth)</span>
+          <span id="classesCount">75 PSL Classes</span>
+          <span>MediaPipe Holistic</span>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <script>
+    const videoStream = document.getElementById("videoStream");
+    const placeholder = document.getElementById("placeholder");
+    const toggleCameraBtn = document.getElementById("toggleCameraBtn");
+    const videoUploadInput = document.getElementById("videoUploadInput");
+    const cameraSelect = document.getElementById("cameraSelect");
+    const landmarksToggle = document.getElementById("landmarksToggle");
+    const statusText = document.getElementById("statusText");
+    const fpsChip = document.getElementById("fpsChip");
+    const bufferChip = document.getElementById("bufferChip");
+    const predictedWordEl = document.getElementById("predictedWord");
+    const confidenceValueEl = document.getElementById("confidenceValue");
+    const confidenceBarEl = document.getElementById("confidenceBar");
+    const stabilityValueEl = document.getElementById("stabilityValue");
+    const stabilityBarEl = document.getElementById("stabilityBar");
+    const thresholdSlider = document.getElementById("thresholdSlider");
+    const thresholdLabel = document.getElementById("thresholdLabel");
+    const stabilitySlider = document.getElementById("stabilitySlider");
+    const stabilityLabel = document.getElementById("stabilityLabel");
+    const transcriptBox = document.getElementById("transcriptBox");
+    const copyBtn = document.getElementById("copyBtn");
+    const clearBtn = document.getElementById("clearBtn");
+    const classesCount = document.getElementById("classesCount");
+
+    let isRunning = false;
+    let latestTranscript = [];
+
+    function renderTranscript(words) {
+      if (JSON.stringify(words) === JSON.stringify(latestTranscript)) return;
+      latestTranscript = words;
+      transcriptBox.innerHTML = "";
+      if (!words.length) {
+        transcriptBox.innerHTML = '<span class="transcript-empty">Confirmed signs will appear here.</span>';
+        return;
+      }
+      for (const w of words) {
+        const chip = document.createElement("span");
+        chip.className = "word-chip";
+        chip.textContent = w;
+        transcriptBox.appendChild(chip);
+      }
+      transcriptBox.scrollTop = transcriptBox.scrollHeight;
+    }
+
+    async function pushSettings() {
+      const t = Number(thresholdSlider.value) / 100;
+      const s = Number(stabilitySlider.value);
+      const lm = landmarksToggle.checked;
+      await fetch(`/api/settings?threshold=${t}&required_streak=${s}&show_landmarks=${lm}`, { method: "POST" });
+    }
+
+    toggleCameraBtn.addEventListener("click", async () => {
+      if (!isRunning) {
+        const cam = cameraSelect.value;
+        await pushSettings();
+        await fetch(`/api/start?camera_index=${cam}`, { method: "POST" });
+        videoStream.src = `/video_feed?t=${Date.now()}`;
+        videoStream.style.display = "block";
+        placeholder.classList.add("hidden");
+        toggleCameraBtn.textContent = "Stop";
+        toggleCameraBtn.classList.remove("btn-primary");
+        toggleCameraBtn.classList.add("btn-danger");
+        statusText.textContent = "Live Camera Active";
+        isRunning = true;
+      } else {
+        await fetch("/api/stop", { method: "POST" });
+        videoStream.src = "";
+        videoStream.style.display = "none";
+        placeholder.classList.remove("hidden");
+        toggleCameraBtn.textContent = "Start Camera";
+        toggleCameraBtn.classList.remove("btn-danger");
+        toggleCameraBtn.classList.add("btn-primary");
+        statusText.textContent = "PyTorch Model Ready";
+        isRunning = false;
+      }
+    });
+
+    videoUploadInput.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      statusText.textContent = "Uploading video...";
+      await pushSettings();
+      const form = new FormData();
+      form.append("file", file);
+      const res = await fetch("/api/upload_video", { method: "POST", body: form });
+      if (res.ok) {
+        videoStream.src = `/video_feed?t=${Date.now()}`;
+        videoStream.style.display = "block";
+        placeholder.classList.add("hidden");
+        toggleCameraBtn.textContent = "Stop";
+        toggleCameraBtn.classList.remove("btn-primary");
+        toggleCameraBtn.classList.add("btn-danger");
+        statusText.textContent = `Video: ${file.name}`;
+        isRunning = true;
+      } else {
+        statusText.textContent = "Video upload failed";
+      }
+      videoUploadInput.value = "";
+    });
+
+    thresholdSlider.addEventListener("input", () => {
+      thresholdLabel.textContent = `${thresholdSlider.value}%`;
+      pushSettings();
+    });
+
+    stabilitySlider.addEventListener("input", () => {
+      stabilityLabel.textContent = `${stabilitySlider.value} frames`;
+      pushSettings();
+    });
+
+    landmarksToggle.addEventListener("change", pushSettings);
+
+    clearBtn.addEventListener("click", async () => {
+      await fetch("/api/clear", { method: "POST" });
+      renderTranscript([]);
+    });
+
+    copyBtn.addEventListener("click", async () => {
+      if (!latestTranscript.length) return;
+      await navigator.clipboard.writeText(latestTranscript.join(" "));
+      copyBtn.textContent = "Copied";
+      setTimeout(() => (copyBtn.textContent = "Copy"), 1400);
+    });
+
+    function connectWS() {
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      const ws = new WebSocket(`${proto}://${location.host}/ws`);
+      ws.onmessage = (ev) => {
+        const d = JSON.parse(ev.data);
+        fpsChip.textContent = `${d.fps} FPS`;
+        bufferChip.textContent = `Buffer: ${d.buffer} / 60`;
+        confidenceValueEl.textContent = `${d.confidence.toFixed(1)}%`;
+        confidenceBarEl.style.width = `${Math.min(100, d.confidence)}%`;
+        stabilityValueEl.textContent = `${d.streak} / ${d.required_streak}`;
+        stabilityBarEl.style.width = `${(d.streak / d.required_streak) * 100}%`;
+        predictedWordEl.textContent = d.word;
+        predictedWordEl.classList.toggle("confirmed", Boolean(d.confirmed));
+        classesCount.textContent = `${d.num_classes} PSL Classes`;
+        renderTranscript(d.transcript || []);
+      };
+      ws.onclose = () => setTimeout(connectWS, 1500);
+    }
+
+    connectWS();
+  </script>
+</body>
+</html>

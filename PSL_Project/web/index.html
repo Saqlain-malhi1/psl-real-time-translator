@@ -72,6 +72,8 @@
         <div class="controls-bar">
           <div class="controls-left">
             <button id="toggleCameraBtn" class="btn btn-primary" disabled>Start Camera</button>
+            <label for="videoUploadInput" class="btn btn-ghost" style="padding: 9px 14px; font-size: 13px; cursor: pointer;">Upload Video</label>
+            <input type="file" id="videoUploadInput" accept="video/*" style="display:none;" />
             <select id="cameraSelect" class="select-input" aria-label="Select Camera">
               <option value="">Default Camera</option>
             </select>
@@ -115,9 +117,9 @@
           <div class="slider-group">
             <div class="metric-row">
               <label for="thresholdSlider">Confidence Threshold</label>
-              <span class="mono" id="thresholdLabel">85%</span>
+              <span class="mono" id="thresholdLabel">70%</span>
             </div>
-            <input type="range" id="thresholdSlider" min="50" max="98" value="85" step="1" />
+            <input type="range" id="thresholdSlider" min="50" max="98" value="70" step="1" />
           </div>
 
           <div class="slider-group">

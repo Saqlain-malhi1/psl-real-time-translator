@@ -20,6 +20,7 @@ const canvas = document.getElementById("overlay");
 const ctx = canvas.getContext("2d");
 const placeholder = document.getElementById("placeholder");
 const toggleCameraBtn = document.getElementById("toggleCameraBtn");
+const videoUploadInput = document.getElementById("videoUploadInput");
 const cameraSelect = document.getElementById("cameraSelect");
 const landmarksToggle = document.getElementById("landmarksToggle");
 const statusDot = document.getElementById("statusDot");
@@ -250,30 +251,16 @@ function processLoop() {
     const results = handLandmarker.detectForVideo(video, now);
     drawLandmarks(results);
 
-    const hasHands = results?.landmarks && results.landmarks.length > 0;
-    if (hasHands) {
-      const keypoints = extractKeypoints(results);
-      sequence.push(keypoints);
-      if (sequence.length > SEQUENCE_LENGTH) {
-        sequence.shift();
-      }
-      bufferChip.textContent = `Buffer: ${sequence.length} / ${SEQUENCE_LENGTH}`;
+    // Zero-pad missing hands just like 3_app.py instead of resetting the buffer
+    const keypoints = extractKeypoints(results);
+    sequence.push(keypoints);
+    if (sequence.length > SEQUENCE_LENGTH) {
+      sequence.shift();
+    }
+    bufferChip.textContent = `Buffer: ${sequence.length} / ${SEQUENCE_LENGTH}`;
 
-      if (sequence.length === SEQUENCE_LENGTH) {
-        runInference();
-      }
-    } else if (sequence.length > 0) {
-      // Gradually reset when hands leave frame so stale signs don't linger
-      sequence = [];
-      candidateWord = null;
-      candidateStreak = 0;
-      bufferChip.textContent = `Buffer: 0 / ${SEQUENCE_LENGTH}`;
-      stabilityValueEl.textContent = `0 / ${requiredStreak}`;
-      stabilityBarEl.style.width = "0%";
-      confidenceValueEl.textContent = "0.0%";
-      confidenceBarEl.style.width = "0%";
-      predictedWordEl.textContent = "Waiting for sign";
-      predictedWordEl.classList.remove("confirmed");
+    if (sequence.length === SEQUENCE_LENGTH) {
+      runInference();
     }
   }
 
@@ -345,7 +332,10 @@ function stopCamera() {
     stream.getTracks().forEach((t) => t.stop());
     stream = null;
   }
+  video.pause();
   video.srcObject = null;
+  video.removeAttribute("src");
+  video.load();
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   placeholder.classList.remove("hidden");
 
@@ -356,6 +346,34 @@ function stopCamera() {
   bufferChip.textContent = `Buffer: 0 / ${SEQUENCE_LENGTH}`;
   setStatus("Ready", "ready");
 }
+
+videoUploadInput.addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  if (!file || !handLandmarker || !ortSession) return;
+  if (isRunning) stopCamera();
+
+  const url = URL.createObjectURL(file);
+  video.srcObject = null;
+  video.src = url;
+  video.loop = true;
+  video.muted = true;
+  await video.play();
+
+  isRunning = true;
+  sequence = [];
+  candidateWord = null;
+  candidateStreak = 0;
+  lastConfirmedWord = null;
+  lastVideoTime = -1;
+
+  placeholder.classList.add("hidden");
+  toggleCameraBtn.textContent = "Stop";
+  toggleCameraBtn.classList.remove("btn-primary");
+  toggleCameraBtn.classList.add("btn-danger");
+  setStatus(`Video: ${file.name}`, "ready");
+  rafId = requestAnimationFrame(processLoop);
+  videoUploadInput.value = "";
+});
 
 async function init() {
   try {
