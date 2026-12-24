@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/assets/styles.css" />
 </head>
 <body>
   <div class="app-shell">
@@ -15,7 +15,7 @@
       <div class="brand-group">
         <div class="logo-wrap">
           <img
-            src="/public/uon-logo.png"
+            src="/assets/uon-logo.png"
             alt="University of Narowal Logo"
             class="uon-logo"
             onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';"
@@ -46,17 +46,20 @@
             <p class="app-subtitle">Native PyTorch LSTM inference with MediaPipe Holistic upper-body and hand tracking</p>
           </div>
           <div class="status-pill">
-            <span class="status-dot ready" id="statusDot"></span>
-            <span id="statusText">PyTorch Model Ready</span>
+            <span class="status-dot" id="statusDot"></span>
+            <span id="statusText">Connecting...</span>
           </div>
         </div>
 
         <div class="viewport-frame">
-          <img id="videoStream" alt="Live Camera Stream" style="display:none; width:100%; height:100%; object-fit:cover;" />
+          <video id="sourceVideo" autoplay playsinline muted style="display:none;"></video>
+          <canvas id="captureCanvas" style="display:none;"></canvas>
+          <img id="annotatedStream" alt="Annotated Stream" style="display:none; width:100%; height:100%; object-fit:cover;" />
+
           <div class="viewport-placeholder" id="placeholder">
             <div class="placeholder-inner">
               <div class="placeholder-title">Camera Inactive</div>
-              <div class="placeholder-desc">Click Start Camera to run real-time PSL recognition using your native PyTorch model.</div>
+              <div class="placeholder-desc">Start your camera or upload a sign video. Frames are processed by your native PyTorch model with full upper-body and hand landmarks.</div>
             </div>
           </div>
 
@@ -68,13 +71,11 @@
 
         <div class="controls-bar">
           <div class="controls-left">
-            <button id="toggleCameraBtn" class="btn btn-primary">Start Camera</button>
+            <button id="toggleCameraBtn" class="btn btn-primary" disabled>Start Camera</button>
             <label for="videoUploadInput" class="btn btn-ghost" style="padding: 9px 14px; font-size: 13px; cursor: pointer;">Upload Video</label>
             <input type="file" id="videoUploadInput" accept="video/*" style="display:none;" />
             <select id="cameraSelect" class="select-input" aria-label="Select Camera">
-              <option value="0">Camera 0 (Default)</option>
-              <option value="1">Camera 1</option>
-              <option value="2">Camera 2</option>
+              <option value="">Default Camera</option>
             </select>
           </div>
           <label class="toggle-control">
@@ -153,12 +154,16 @@
   </div>
 
   <script>
-    const videoStream = document.getElementById("videoStream");
+    const sourceVideo = document.getElementById("sourceVideo");
+    const captureCanvas = document.getElementById("captureCanvas");
+    const captureCtx = captureCanvas.getContext("2d");
+    const annotatedStream = document.getElementById("annotatedStream");
     const placeholder = document.getElementById("placeholder");
     const toggleCameraBtn = document.getElementById("toggleCameraBtn");
     const videoUploadInput = document.getElementById("videoUploadInput");
     const cameraSelect = document.getElementById("cameraSelect");
     const landmarksToggle = document.getElementById("landmarksToggle");
+    const statusDot = document.getElementById("statusDot");
     const statusText = document.getElementById("statusText");
     const fpsChip = document.getElementById("fpsChip");
     const bufferChip = document.getElementById("bufferChip");
@@ -176,8 +181,20 @@
     const clearBtn = document.getElementById("clearBtn");
     const classesCount = document.getElementById("classesCount");
 
+    let ws = null;
+    let stream = null;
     let isRunning = false;
+    let waitingResponse = false;
     let latestTranscript = [];
+    let lastResultTime = performance.now();
+    let fpsSmooth = 0;
+
+    function setStatus(text, state) {
+      statusText.textContent = text;
+      statusDot.className = "status-dot";
+      if (state === "ready") statusDot.classList.add("ready");
+      if (state === "error") statusDot.classList.add("error");
+    }
 
     function renderTranscript(words) {
       if (JSON.stringify(words) === JSON.stringify(latestTranscript)) return;
@@ -196,92 +213,56 @@
       transcriptBox.scrollTop = transcriptBox.scrollHeight;
     }
 
-    async function pushSettings() {
-      const t = Number(thresholdSlider.value) / 100;
-      const s = Number(stabilitySlider.value);
-      const lm = landmarksToggle.checked;
-      await fetch(`/api/settings?threshold=${t}&required_streak=${s}&show_landmarks=${lm}`, { method: "POST" });
+    function pushSettings() {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      ws.send(JSON.stringify({
+        type: "settings",
+        threshold: Number(thresholdSlider.value) / 100,
+        required_streak: Number(stabilitySlider.value),
+        show_landmarks: landmarksToggle.checked,
+      }));
     }
 
-    toggleCameraBtn.addEventListener("click", async () => {
-      if (!isRunning) {
-        const cam = cameraSelect.value;
-        await pushSettings();
-        await fetch(`/api/start?camera_index=${cam}`, { method: "POST" });
-        videoStream.src = `/video_feed?t=${Date.now()}`;
-        videoStream.style.display = "block";
-        placeholder.classList.add("hidden");
-        toggleCameraBtn.textContent = "Stop";
-        toggleCameraBtn.classList.remove("btn-primary");
-        toggleCameraBtn.classList.add("btn-danger");
-        statusText.textContent = "Live Camera Active";
-        isRunning = true;
-      } else {
-        await fetch("/api/stop", { method: "POST" });
-        videoStream.src = "";
-        videoStream.style.display = "none";
-        placeholder.classList.remove("hidden");
-        toggleCameraBtn.textContent = "Start Camera";
-        toggleCameraBtn.classList.remove("btn-danger");
-        toggleCameraBtn.classList.add("btn-primary");
-        statusText.textContent = "PyTorch Model Ready";
-        isRunning = false;
+    function sendNextFrame() {
+      if (!isRunning || waitingResponse || !ws || ws.readyState !== WebSocket.OPEN) return;
+      if (sourceVideo.readyState < 2) {
+        requestAnimationFrame(sendNextFrame);
+        return;
       }
-    });
-
-    videoUploadInput.addEventListener("change", async (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      statusText.textContent = "Uploading video...";
-      await pushSettings();
-      const form = new FormData();
-      form.append("file", file);
-      const res = await fetch("/api/upload_video", { method: "POST", body: form });
-      if (res.ok) {
-        videoStream.src = `/video_feed?t=${Date.now()}`;
-        videoStream.style.display = "block";
-        placeholder.classList.add("hidden");
-        toggleCameraBtn.textContent = "Stop";
-        toggleCameraBtn.classList.remove("btn-primary");
-        toggleCameraBtn.classList.add("btn-danger");
-        statusText.textContent = `Video: ${file.name}`;
-        isRunning = true;
-      } else {
-        statusText.textContent = "Video upload failed";
-      }
-      videoUploadInput.value = "";
-    });
-
-    thresholdSlider.addEventListener("input", () => {
-      thresholdLabel.textContent = `${thresholdSlider.value}%`;
-      pushSettings();
-    });
-
-    stabilitySlider.addEventListener("input", () => {
-      stabilityLabel.textContent = `${stabilitySlider.value} frames`;
-      pushSettings();
-    });
-
-    landmarksToggle.addEventListener("change", pushSettings);
-
-    clearBtn.addEventListener("click", async () => {
-      await fetch("/api/clear", { method: "POST" });
-      renderTranscript([]);
-    });
-
-    copyBtn.addEventListener("click", async () => {
-      if (!latestTranscript.length) return;
-      await navigator.clipboard.writeText(latestTranscript.join(" "));
-      copyBtn.textContent = "Copied";
-      setTimeout(() => (copyBtn.textContent = "Copy"), 1400);
-    });
+      const w = 640;
+      const h = Math.round((sourceVideo.videoHeight / Math.max(1, sourceVideo.videoWidth)) * w) || 360;
+      captureCanvas.width = w;
+      captureCanvas.height = h;
+      captureCtx.drawImage(sourceVideo, 0, 0, w, h);
+      const dataUrl = captureCanvas.toDataURL("image/jpeg", 0.72);
+      waitingResponse = true;
+      ws.send(JSON.stringify({ type: "frame", data: dataUrl }));
+    }
 
     function connectWS() {
       const proto = location.protocol === "https:" ? "wss" : "ws";
-      const ws = new WebSocket(`${proto}://${location.host}/ws`);
+      ws = new WebSocket(`${proto}://${location.host}/ws/process`);
+      ws.onopen = () => {
+        setStatus("PyTorch Model Ready", "ready");
+        toggleCameraBtn.disabled = false;
+        pushSettings();
+      };
       ws.onmessage = (ev) => {
         const d = JSON.parse(ev.data);
-        fpsChip.textContent = `${d.fps} FPS`;
+        if (d.type === "cleared") {
+          renderTranscript([]);
+          return;
+        }
+        if (d.type !== "result") return;
+        waitingResponse = false;
+
+        const now = performance.now();
+        const dt = now - lastResultTime;
+        lastResultTime = now;
+        if (dt > 0) fpsSmooth = fpsSmooth ? fpsSmooth * 0.8 + (1000 / dt) * 0.2 : 1000 / dt;
+
+        if (d.image) annotatedStream.src = d.image;
+        fpsChip.textContent = `${Math.round(fpsSmooth)} FPS`;
         bufferChip.textContent = `Buffer: ${d.buffer} / 60`;
         confidenceValueEl.textContent = `${d.confidence.toFixed(1)}%`;
         confidenceBarEl.style.width = `${Math.min(100, d.confidence)}%`;
@@ -291,10 +272,126 @@
         predictedWordEl.classList.toggle("confirmed", Boolean(d.confirmed));
         classesCount.textContent = `${d.num_classes} PSL Classes`;
         renderTranscript(d.transcript || []);
+
+        if (isRunning) requestAnimationFrame(sendNextFrame);
       };
-      ws.onclose = () => setTimeout(connectWS, 1500);
+      ws.onclose = () => {
+        setStatus("Reconnecting...", "loading");
+        waitingResponse = false;
+        setTimeout(connectWS, 1500);
+      };
     }
 
+    async function populateCameras() {
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const vids = devices.filter((d) => d.kind === "videoinput");
+        cameraSelect.innerHTML = "";
+        if (!vids.length) {
+          cameraSelect.innerHTML = '<option value="">Default Camera</option>';
+          return;
+        }
+        vids.forEach((d, i) => {
+          const opt = document.createElement("option");
+          opt.value = d.deviceId;
+          opt.textContent = d.label || `Camera ${i + 1}`;
+          cameraSelect.appendChild(opt);
+        });
+      } catch {}
+    }
+
+    function stopSource() {
+      isRunning = false;
+      waitingResponse = false;
+      if (stream) {
+        stream.getTracks().forEach((t) => t.stop());
+        stream = null;
+      }
+      sourceVideo.pause();
+      sourceVideo.srcObject = null;
+      sourceVideo.removeAttribute("src");
+      sourceVideo.load();
+      annotatedStream.style.display = "none";
+      placeholder.classList.remove("hidden");
+      toggleCameraBtn.textContent = "Start Camera";
+      toggleCameraBtn.classList.remove("btn-danger");
+      toggleCameraBtn.classList.add("btn-primary");
+      fpsChip.textContent = "0 FPS";
+      bufferChip.textContent = "Buffer: 0 / 60";
+      setStatus("PyTorch Model Ready", "ready");
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "reset" }));
+    }
+
+    toggleCameraBtn.addEventListener("click", async () => {
+      if (isRunning) {
+        stopSource();
+        return;
+      }
+      try {
+        const deviceId = cameraSelect.value;
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: deviceId ? { deviceId: { exact: deviceId }, width: { ideal: 640 }, height: { ideal: 360 } } : { width: { ideal: 640 }, height: { ideal: 360 } },
+          audio: false,
+        });
+        sourceVideo.srcObject = stream;
+        sourceVideo.loop = false;
+        await sourceVideo.play();
+        await populateCameras();
+        if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "reset" }));
+        isRunning = true;
+        annotatedStream.style.display = "block";
+        placeholder.classList.add("hidden");
+        toggleCameraBtn.textContent = "Stop";
+        toggleCameraBtn.classList.remove("btn-primary");
+        toggleCameraBtn.classList.add("btn-danger");
+        setStatus("Live Camera Active", "ready");
+        sendNextFrame();
+      } catch (err) {
+        setStatus("Camera permission denied", "error");
+      }
+    });
+
+    videoUploadInput.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      if (isRunning) stopSource();
+      sourceVideo.srcObject = null;
+      sourceVideo.src = URL.createObjectURL(file);
+      sourceVideo.loop = true;
+      sourceVideo.muted = true;
+      await sourceVideo.play();
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "reset" }));
+      isRunning = true;
+      annotatedStream.style.display = "block";
+      placeholder.classList.add("hidden");
+      toggleCameraBtn.textContent = "Stop";
+      toggleCameraBtn.classList.remove("btn-primary");
+      toggleCameraBtn.classList.add("btn-danger");
+      setStatus(`Video: ${file.name}`, "ready");
+      sendNextFrame();
+      videoUploadInput.value = "";
+    });
+
+    thresholdSlider.addEventListener("input", () => {
+      thresholdLabel.textContent = `${thresholdSlider.value}%`;
+      pushSettings();
+    });
+    stabilitySlider.addEventListener("input", () => {
+      stabilityLabel.textContent = `${stabilitySlider.value} frames`;
+      pushSettings();
+    });
+    landmarksToggle.addEventListener("change", pushSettings);
+    clearBtn.addEventListener("click", () => {
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "clear" }));
+    });
+    copyBtn.addEventListener("click", async () => {
+      if (!latestTranscript.length) return;
+      await navigator.clipboard.writeText(latestTranscript.join(" "));
+      copyBtn.textContent = "Copied";
+      setTimeout(() => (copyBtn.textContent = "Copy"), 1400);
+    });
+
+    populateCameras();
     connectWS();
   </script>
 </body>
